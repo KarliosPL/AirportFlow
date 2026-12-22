@@ -1,0 +1,229 @@
+name: airportflow
+
+# Pelna architektura alokacyjna zgodna z Raportem 1 (Rysunek 1):
+# - Baza danych: Oracle Free 23c z izolowanymi schematami logicznymi + trwaly wolumen oracle_data_vol
+# - 8 izolowanych mikroserwisow domenowych (porty wewnetrzne 8001-8008)
+# - API Gateway (port zewnetrzny 8000)
+# - Web UI (port zewnetrzny 8080)
+# - Zamknieta siec wewnetrzna bridge: airportflow-net
+
+x-common-env: &common-env
+  DB_MODE: ${DB_MODE:-oracle}
+  ORACLE_HOST: airportflow-oracle-db
+  ORACLE_PORT: "1521"
+  ORACLE_SERVICE: ${ORACLE_SERVICE:-FREEPDB1}
+  ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:-AirportFlowSvc2026!}
+  JWT_SECRET: ${JWT_SECRET:-airportflow-dev-secret-change-in-production-2026}
+  JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-480}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  HTTP_TIMEOUT_SECONDS: ${HTTP_TIMEOUT_SECONDS:-4.0}
+  HTTP_RETRIES: ${HTTP_RETRIES:-2}
+  IDENTITY_SERVICE_URL: http://airportflow-identity-service:8001
+  FLIGHT_SERVICE_URL: http://airportflow-flight-service:8002
+  INFRASTRUCTURE_SERVICE_URL: http://airportflow-infrastructure-service:8003
+  ALLOCATION_SERVICE_URL: http://airportflow-allocation-service:8004
+  TASK_SERVICE_URL: http://airportflow-task-service:8005
+  PERSONNEL_SERVICE_URL: http://airportflow-personnel-service:8006
+  RESOURCE_SERVICE_URL: http://airportflow-resource-service:8007
+  REPORTING_SERVICE_URL: http://airportflow-reporting-audit-service:8008
+
+services:
+  airportflow-oracle-db:
+    image: gvenzl/oracle-free:23-slim
+    container_name: airportflow-oracle-db
+    restart: unless-stopped
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:-AirportFlowSys2026!}
+    volumes:
+      - oracle_data_vol:/opt/oracle/oradata
+      - ./db/oracle:/container-entrypoint-initdb.d:ro
+    networks:
+      - airportflow-net
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  airportflow-identity-service:
+    build:
+      context: .
+      dockerfile: services/identity-service/Dockerfile
+    container_name: airportflow-identity-service
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      ORACLE_USER: AF_IDENTITY
+    depends_on:
+      airportflow-oracle-db:
+        condition: service_healthy
+    networks:
+      - airportflow-net
+
+  airportflow-flight-service:
+    build:
+      context: .
+      dockerfile: services/flight-service/Dockerfile
+    container_name: airportflow-flight-service
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      ORACLE_USER: AF_FLIGHT
+    depends_on:
+      airportflow-oracle-db:
+        condition: service_healthy
+    networks:
+      - airportflow-net
+
+  airportflow-infrastructure-service:
+    build:
+      context: .
+      dockerfile: services/infrastructure-service/Dockerfile
+    container_name: airportflow-infrastructure-service
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      ORACLE_USER: AF_INFRASTRUCTURE
+    depends_on:
+      airportflow-oracle-db:
+        condition: service_healthy
+    networks:
+      - airportflow-net
+
+  airportflow-allocation-service:
+    build:
+      context: .
+      dockerfile: services/allocation-service/Dockerfile
+    container_name: airportflow-allocation-service
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      ORACLE_USER: AF_ALLOCATION
+    depends_on:
+      airportflow-oracle-db:
+        condition: service_healthy
+      airportflow-flight-service:
+        condition: service_healthy
+      airportflow-infrastructure-service:
+        condition: service_healthy
+    networks:
+      - airportflow-net
+
+  airportflow-task-service:
+    build:
+      context: .
+      dockerfile: services/task-service/Dockerfile
+    container_name: airportflow-task-service
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      ORACLE_USER: AF_TASK
+    depends_on:
+      airportflow-oracle-db:
+        condition: service_healthy
+    networks:
+      - airportflow-net
+
+  airportflow-personnel-service:
+    build:
+      context: .
+      dockerfile: services/personnel-service/Dockerfile
+    container_name: airportflow-personnel-service
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      ORACLE_USER: AF_PERSONNEL
+    depends_on:
+      airportflow-oracle-db:
+        condition: service_healthy
+      airportflow-task-service:
+        condition: service_healthy
+      airportflow-identity-service:
+        condition: service_healthy
+    networks:
+      - airportflow-net
+
+  airportflow-resource-service:
+    build:
+      context: .
+      dockerfile: services/resource-service/Dockerfile
+    container_name: airportflow-resource-service
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      ORACLE_USER: AF_RESOURCE
+    depends_on:
+      airportflow-oracle-db:
+        condition: service_healthy
+    networks:
+      - airportflow-net
+
+  airportflow-reporting-audit-service:
+    build:
+      context: .
+      dockerfile: services/reporting-audit-service/Dockerfile
+    container_name: airportflow-reporting-audit-service
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      ORACLE_USER: AF_REPORTING
+    depends_on:
+      airportflow-oracle-db:
+        condition: service_healthy
+    networks:
+      - airportflow-net
+
+  airportflow-api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    container_name: airportflow-api-gateway
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-180}
+    ports:
+      - "${GATEWAY_PORT:-8000}:8000"
+    depends_on:
+      airportflow-identity-service:
+        condition: service_healthy
+      airportflow-flight-service:
+        condition: service_healthy
+      airportflow-infrastructure-service:
+        condition: service_healthy
+      airportflow-allocation-service:
+        condition: service_healthy
+      airportflow-task-service:
+        condition: service_healthy
+      airportflow-personnel-service:
+        condition: service_healthy
+      airportflow-resource-service:
+        condition: service_healthy
+      airportflow-reporting-audit-service:
+        condition: service_healthy
+    networks:
+      - airportflow-net
+
+  airportflow-web-ui:
+    build:
+      context: .
+      dockerfile: services/web-ui/Dockerfile
+    container_name: airportflow-web-ui
+    restart: unless-stopped
+    environment:
+      PUBLIC_API_GATEWAY_URL: http://localhost:${GATEWAY_PORT:-8000}
+    ports:
+      - "${WEB_UI_PORT:-8080}:8080"
+    depends_on:
+      airportflow-api-gateway:
+        condition: service_healthy
+    networks:
+      - airportflow-net
+
+volumes:
+  oracle_data_vol:
+
+networks:
+  airportflow-net:
+    driver: bridge

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AirportFlow — System Zarzadzania Operacjami Lotniskowymi</title>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <!-- EKRAN LOGOWANIA -->
+  <section id="login-view" class="login-shell">
+    <div class="login-card">
+      <div class="brand-mark">
+        <div class="brand-icon">✈</div>
+        <div>
+          <h1>AirportFlow</h1>
+          <div style="font-size:12px;color:#38bdf8;font-weight:600;">SYSTEM OPERACYJNY LOTNISKA · v1.0</div>
+        </div>
+      </div>
+      <p class="subtitle">Zaloguj sie przez API Gateway, aby uzyskac dostep zgodny z rola RBAC (JWT).</p>
+
+      <form id="login-form">
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input id="login-email" type="email" required value="admin@airportflow.pl" />
+        </div>
+        <div class="field">
+          <label for="login-password">Haslo</label>
+          <input id="login-password" type="password" required value="Admin123!" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;margin-top:6px;">Zaloguj sie</button>
+      </form>
+
+      <div class="demo-roles">
+        <button type="button" class="demo-chip" data-email="admin@airportflow.pl" data-pass="Admin123!">
+          <strong>ADMIN</strong>Administrator IT
+        </button>
+        <button type="button" class="demo-chip" data-email="kierownik@airportflow.pl" data-pass="Manager123!">
+          <strong>MANAGER</strong>Kierownik operacyjny
+        </button>
+        <button type="button" class="demo-chip" data-email="operator@airportflow.pl" data-pass="Operator123!">
+          <strong>OPERATOR</strong>Dyspozytor lotow
+        </button>
+        <button type="button" class="demo-chip" data-email="planista@airportflow.pl" data-pass="Planner123!">
+          <strong>PLANNER</strong>Planista GSE i zmian
+        </button>
+        <button type="button" class="demo-chip" data-email="pracownik@airportflow.pl" data-pass="Worker123!" style="grid-column:span 2;">
+          <strong>WORKER</strong>Pracownik obslugi naziemnej (podglad i aktualizacja wlasnych zadan)
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- GLOWNA APLIKACJA -->
+  <div id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand-mark" style="padding:0 6px;">
+        <div class="brand-icon" style="width:36px;height:36px;font-size:17px;">✈</div>
+        <div>
+          <div style="font-weight:800;font-size:17px;">AirportFlow</div>
+          <div style="font-size:11px;color:#93a4bf;">Microservices · Docker</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-item active" data-tab="dashboard">📊 Dashboard i KPI</button>
+        <button class="nav-item" data-tab="flights">🛫 Loty i Flota</button>
+        <button class="nav-item" data-tab="infra">🏗 Infrastruktura</button>
+        <button class="nav-item" data-tab="allocations">🗓 Przydzialy (konflikty)</button>
+        <button class="nav-item" data-tab="tasks">✅ Zadania operacyjne</button>
+        <button class="nav-item" data-tab="personnel">👷 Personel i zmiany</button>
+        <button class="nav-item" data-tab="resources">🚜 Zasoby naziemne (GSE)</button>
+        <button class="nav-item" data-tab="audit" data-roles="ADMIN,MANAGER">🛡 Audyt i logi</button>
+        <button class="nav-item" data-tab="admin" data-roles="ADMIN">⚙ Konta i role</button>
+      </nav>
+
+      <div class="user-box">
+        <div class="name" id="sidebar-user-name">-</div>
+        <div style="font-size:11px;color:#93a4bf;" id="sidebar-user-email">-</div>
+        <span class="role-pill" id="sidebar-user-role">-</span>
+        <div style="margin-top:10px;display:flex;gap:6px;">
+          <button id="btn-account" class="btn btn-secondary btn-sm" style="flex:1;">Profil</button>
+          <button id="btn-logout" class="btn btn-danger btn-sm" style="flex:1;">Wyloguj</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <h2 id="page-title">Dashboard operacyjny</h2>
+          <div class="meta" id="page-subtitle">Dane zagregowane na zywo z mikroserwisow AirportFlow</div>
+        </div>
+        <div class="actions-row">
+          <button id="btn-refresh" class="btn btn-secondary btn-sm">↻ Odswiez</button>
+          <a id="api-docs-link" href="http://localhost:8000/docs" target="_blank" class="btn btn-secondary btn-sm">OpenAPI Gateway</a>
+        </div>
+      </div>
+
+      <div id="tab-content"></div>
+    </main>
+  </div>
+
+  <!-- MODAL / DIALOG -->
+  <dialog id="app-dialog">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 id="dialog-title" style="margin:0;">Szczegoly</h3>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('app-dialog').close()">Zamknij</button>
+    </div>
+    <div id="dialog-body"></div>
+  </dialog>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/config.js"></script>
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/charts.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

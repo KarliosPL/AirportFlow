@@ -1,0 +1,128 @@
+name: airportflow-lite
+
+# Lekki wariant demonstracyjny Docker Compose (SQLite-per-service, bez pobierania obrazu Oracle ~3 GB).
+# Pelna izolacja baz danych (osobny wolumen per mikroserwis) i sieci wewnetrznej airportflow-net!
+
+x-lite-env: &lite-env
+  DB_MODE: sqlite
+  DATA_DIR: /app/service/data
+  JWT_SECRET: ${JWT_SECRET:-airportflow-dev-secret-change-in-production-2026}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  IDENTITY_SERVICE_URL: http://airportflow-identity-service:8001
+  FLIGHT_SERVICE_URL: http://airportflow-flight-service:8002
+  INFRASTRUCTURE_SERVICE_URL: http://airportflow-infrastructure-service:8003
+  ALLOCATION_SERVICE_URL: http://airportflow-allocation-service:8004
+  TASK_SERVICE_URL: http://airportflow-task-service:8005
+  PERSONNEL_SERVICE_URL: http://airportflow-personnel-service:8006
+  RESOURCE_SERVICE_URL: http://airportflow-resource-service:8007
+  REPORTING_SERVICE_URL: http://airportflow-reporting-audit-service:8008
+
+services:
+  airportflow-identity-service:
+    build: { context: ., dockerfile: services/identity-service/Dockerfile }
+    container_name: airportflow-identity-service
+    restart: unless-stopped
+    environment: *lite-env
+    volumes: [identity_data:/app/service/data]
+    networks: [airportflow-net]
+
+  airportflow-flight-service:
+    build: { context: ., dockerfile: services/flight-service/Dockerfile }
+    container_name: airportflow-flight-service
+    restart: unless-stopped
+    environment: *lite-env
+    volumes: [flight_data:/app/service/data]
+    networks: [airportflow-net]
+
+  airportflow-infrastructure-service:
+    build: { context: ., dockerfile: services/infrastructure-service/Dockerfile }
+    container_name: airportflow-infrastructure-service
+    restart: unless-stopped
+    environment: *lite-env
+    volumes: [infra_data:/app/service/data]
+    networks: [airportflow-net]
+
+  airportflow-allocation-service:
+    build: { context: ., dockerfile: services/allocation-service/Dockerfile }
+    container_name: airportflow-allocation-service
+    restart: unless-stopped
+    environment: *lite-env
+    volumes: [allocation_data:/app/service/data]
+    depends_on:
+      airportflow-flight-service: { condition: service_healthy }
+      airportflow-infrastructure-service: { condition: service_healthy }
+    networks: [airportflow-net]
+
+  airportflow-task-service:
+    build: { context: ., dockerfile: services/task-service/Dockerfile }
+    container_name: airportflow-task-service
+    restart: unless-stopped
+    environment: *lite-env
+    volumes: [task_data:/app/service/data]
+    networks: [airportflow-net]
+
+  airportflow-personnel-service:
+    build: { context: ., dockerfile: services/personnel-service/Dockerfile }
+    container_name: airportflow-personnel-service
+    restart: unless-stopped
+    environment: *lite-env
+    volumes: [personnel_data:/app/service/data]
+    networks: [airportflow-net]
+
+  airportflow-resource-service:
+    build: { context: ., dockerfile: services/resource-service/Dockerfile }
+    container_name: airportflow-resource-service
+    restart: unless-stopped
+    environment: *lite-env
+    volumes: [resource_data:/app/service/data]
+    networks: [airportflow-net]
+
+  airportflow-reporting-audit-service:
+    build: { context: ., dockerfile: services/reporting-audit-service/Dockerfile }
+    container_name: airportflow-reporting-audit-service
+    restart: unless-stopped
+    environment: *lite-env
+    volumes: [reporting_data:/app/service/data]
+    networks: [airportflow-net]
+
+  airportflow-api-gateway:
+    build: { context: ., dockerfile: services/api-gateway/Dockerfile }
+    container_name: airportflow-api-gateway
+    restart: unless-stopped
+    environment: *lite-env
+    ports: ["8000:8000"]
+    depends_on:
+      airportflow-identity-service: { condition: service_healthy }
+      airportflow-flight-service: { condition: service_healthy }
+      airportflow-infrastructure-service: { condition: service_healthy }
+      airportflow-allocation-service: { condition: service_healthy }
+      airportflow-task-service: { condition: service_healthy }
+      airportflow-personnel-service: { condition: service_healthy }
+      airportflow-resource-service: { condition: service_healthy }
+      airportflow-reporting-audit-service: { condition: service_healthy }
+    networks: [airportflow-net]
+
+  airportflow-web-ui:
+    build: { context: ., dockerfile: services/web-ui/Dockerfile }
+    container_name: airportflow-web-ui
+    restart: unless-stopped
+    environment:
+      PUBLIC_API_GATEWAY_URL: http://localhost:8000
+    ports: ["8080:8080"]
+    depends_on:
+      airportflow-api-gateway: { condition: service_healthy }
+    networks: [airportflow-net]
+
+volumes:
+  identity_data:
+  flight_data:
+  infra_data:
+  allocation_data:
+  task_data:
+  personnel_data:
+  resource_data:
+  reporting_data:
+
+networks:
+  airportflow-net:
+    driver: bridge

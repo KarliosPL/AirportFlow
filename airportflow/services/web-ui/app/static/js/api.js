@@ -1,6 +1,11 @@
 /* Klient API komunikujacy sie wylacznie przez API Gateway AirportFlow */
 (function () {
-  const baseUrl = (window.AIRPORTFLOW_CONFIG && window.AIRPORTFLOW_CONFIG.apiBaseUrl) || "http://localhost:8000";
+  const configuredBaseUrl = (window.AIRPORTFLOW_CONFIG && window.AIRPORTFLOW_CONFIG.apiBaseUrl) || "http://localhost:8000";
+  const host = window.location.hostname;
+  const isDefaultLocal = /^https?:\/\/(localhost|127\.0\.0\.1):8000\/?$/i.test(configuredBaseUrl);
+  const baseUrl = (isDefaultLocal && host && host !== "localhost" && host !== "127.0.0.1")
+    ? `http://${host}:8000`
+    : configuredBaseUrl.replace(/\/+$/, "");
 
   function getToken() {
     return localStorage.getItem("af_token");

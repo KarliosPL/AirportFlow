@@ -6,6 +6,17 @@ import os
 from dataclasses import dataclass, field
 from typing import Dict
 
+SCHEMA_MAP: Dict[str, str] = {
+    "identity": "SCHEMA_IDENTITY",
+    "flight": "SCHEMA_FLIGHT",
+    "infrastructure": "SCHEMA_INFRA",
+    "allocation": "SCHEMA_ALLOCATION",
+    "task": "SCHEMA_TASK",
+    "personnel": "SCHEMA_PERSONNEL",
+    "resource": "SCHEMA_RESOURCE",
+    "reporting": "SCHEMA_REPORTING",
+}
+
 
 def _default_service_urls() -> Dict[str, str]:
     return {
@@ -46,8 +57,24 @@ class Settings:
     enable_audit_publish: bool = field(
         default_factory=lambda: os.getenv("ENABLE_AUDIT_PUBLISH", "true").lower() == "true"
     )
-    cors_origins: str = field(default_factory=lambda: os.getenv("CORS_ORIGINS", "*"))
+    cors_origins: str = field(
+        default_factory=lambda: os.getenv(
+            "CORS_ORIGINS",
+            "http://localhost:8080,http://127.0.0.1:8080,http://localhost:8000,http://127.0.0.1:8000",
+        )
+    )
+    main_airport_id: int = field(default_factory=lambda: int(os.getenv("MAIN_AIRPORT_ID", "1")))
+    audit_log_path: str = field(default_factory=lambda: os.getenv("AUDIT_LOG_PATH", ""))
+    strict_cross_service_validation: bool = field(
+        default_factory=lambda: os.getenv("STRICT_CROSS_SERVICE_VALIDATION", "true").lower() == "true"
+    )
     service_urls: Dict[str, str] = field(default_factory=_default_service_urls)
+
+    @property
+    def resolved_audit_log_path(self) -> str:
+        if self.audit_log_path:
+            return self.audit_log_path
+        return os.path.join(self.data_dir, "audit_events.jsonl")
 
     def resolve_db_url(self, service_key: str) -> str:
         """Zwraca URL bazy danych dedykowanej dla pojedynczego mikroserwisu (NFR-16)."""
@@ -57,7 +84,8 @@ class Settings:
             host = os.getenv("ORACLE_HOST", "airportflow-oracle-db")
             port = os.getenv("ORACLE_PORT", "1521")
             service = os.getenv("ORACLE_SERVICE", "FREEPDB1")
-            schema_user = os.getenv("ORACLE_USER", f"AF_{service_key.upper()}")
+            default_schema = SCHEMA_MAP.get(service_key, f"SCHEMA_{service_key.upper()}")
+            schema_user = os.getenv("ORACLE_USER", default_schema)
             schema_password = os.getenv("ORACLE_APP_PASSWORD", "AirportFlowSvc2026!")
             return f"oracle+oracledb://{schema_user}:{schema_password}@{host}:{port}/?service_name={service}"
         os.makedirs(self.data_dir, exist_ok=True)

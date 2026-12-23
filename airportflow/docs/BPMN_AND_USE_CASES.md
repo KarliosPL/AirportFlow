@@ -12,17 +12,17 @@ flowchart LR
     Planner["Planista zasobow"]
     Worker["Pracownik naziemny"]
 
-    subgraph AF["System AirportFlow"]
+    subgraph AF["System AirportFlow (MVP — 16 tabel SQL + audyt JSONL)"]
         UC1(("Logowanie i profil konta"))
         UC2(("Zarzadzanie kontami i rolami"))
-        UC3(("Przeglad audytu i logow"))
-        UC4(("Zarzadzanie lotami i statusami"))
+        UC3(("Przeglad audytu JSONL i historii lotow"))
+        UC4(("Zarzadzanie lotami, liniami i samolotami"))
         UC5(("Przydzial pasow, stanowisk i bramek"))
-        UC6(("Tworzenie zadan operacyjnych"))
+        UC6(("Tworzenie i edycja zadan (priorytet 1..4)"))
         UC7(("Grafiki zmian i przypisania N:M"))
         UC8(("Ewidencja i rezerwacja GSE"))
-        UC9(("Aktualizacja wlasnych zadan"))
-        UC10(("Dashboard KPI, aktywnosc linii, prognoza"))
+        UC9(("Aktualizacja wlasnych zadan (FR-13)"))
+        UC10(("Dashboard KPI MVP i statystyki linii"))
     end
 
     Admin --> UC1 & UC2 & UC3 & UC10
@@ -40,18 +40,20 @@ sequenceDiagram
     participant UI as Web UI
     participant GW as API Gateway
     participant FL as flight-service
-    participant DB as AF_FLIGHT
-    participant AU as reporting-audit-service
+    participant IN as infrastructure-service
+    participant DB as SCHEMA_FLIGHT
+    participant AU as reporting-audit-service (JSONL)
 
-    Op->>UI: Wprowadza dane lotu / zmiane statusu
-    UI->>GW: POST /api/v1/flights (Bearer JWT)
+    Op->>UI: Wprowadza dane lotu / edycje / zmiane statusu
+    UI->>GW: POST/PATCH /api/v1/flights (Bearer JWT)
     GW->>GW: Walidacja JWT + Rate Limit
     GW->>FL: Forward żądania
-    FL->>FL: Walidacja RBAC + czas przylotu > wylotu + pojemność samolotu
-    FL->>DB: Zapis Lot + wpis Historia_Zdarzen_Lotu
-    FL--)AU: Zdarzenie FlightCreated / FlightStatusChanged
+    FL->>IN: Walidacja lotnisk wylotu/przylotu (STRICT_CROSS_SERVICE_VALIDATION)
+    FL->>FL: Walidacja RBAC + planowany_przylot > planowany_wylot
+    FL->>DB: Zapis loty + wpis historia_zdarzen_lotu
+    FL--)AU: Zdarzenie FlightCreated / FlightUpdated / FlightStatusChanged (spool+retry)
     FL-->>GW: 201 Created / 200 OK
-    GW-->>UI: Dane lotu
+    GW-->>UI: FlightOut (kierunek_operacji, minuty_opoznienia)
 ```
 
 ## 3. Proces 2: Przydział infrastruktury do lotu (z kontrolą konfliktów i ICAO)
@@ -64,45 +66,54 @@ flowchart TD
     D -- Nie --> E["Zwróć 404 Not Found"]
     D -- Tak --> F["Pobierz status pasa/stanowiska/bramki z infrastructure-service"]
     F --> G{"Zasób aktywny i zgodny z kat. ICAO?"}
-    G -- Nie --> H["Zwróć 409 Conflict + wpis audytowy"]
+    G -- Nie --> H["Zwróć 409 Conflict + wpis audytowy JSONL"]
     G -- Tak --> I["ConflictValidator sprawdza nakładanie przedziałów"]
     I --> J{"Konflikt czasowy?"}
     J -- Tak --> H
-    J -- Nie --> K["Zapisz przydział w AF_ALLOCATION"]
-    K --> L["Publikuj AllocationCreated do audit-service"]
+    J -- Nie --> K["Zapisz przydział w SCHEMA_ALLOCATION"]
+    K --> L["Publikuj AllocationCreated do AuditLogStore"]
     L --> M([Koniec: 201 Created])
 ```
 
-## 4. Proces 3: Utworzenie i realizacja zadania operacyjnego
+## 4. Proces 3: Utworzenie i realizacja zadania operacyjnego (ścisła izolacja FR-13)
 
 ```mermaid
 sequenceDiagram
-    actor Mgr as Kierownik
-    actor Wrk as Pracownik
+    actor Mgr as Kierownik / Planista
+    actor Wrk as Pracownik (WORKER)
     participant TK as task-service
     participant PE as personnel-service
-    participant AU as reporting-audit-service
+    participant AU as reporting-audit-service (JSONL)
 
-    Mgr->>TK: POST /api/v1/tasks
+    Mgr->>TK: POST /api/v1/tasks (typ_zadania, priorytet 1..4)
     TK--)AU: TaskCreated
     Mgr->>PE: POST /api/v1/assignments (N:M)
     PE--)AU: TaskAssigned
-    Wrk->>TK: POST /api/v1/tasks/{id}/status (W_TRAKCIE -> ZAKONCZONE)
-    TK->>TK: Zapis rzeczywistych znaczników czasu
-    TK--)AU: TaskStatusChanged
+    Wrk->>TK: GET /api/v1/tasks lub POST /api/v1/tasks/{id}/status
+    TK->>PE: GET /api/v1/assignments?id_uzytkownika={uid} (X-Internal-Token)
+    alt Zadanie przypisane do pracownika
+        PE-->>TK: Lista id_zadania
+        TK->>TK: Zapis rzeczywisty_start / rzeczywisty_koniec
+        TK--)AU: TaskStatusChanged
+        TK-->>Wrk: 200 OK
+    else Cudze zadanie
+        PE-->>TK: Brak dopasowania
+        TK-->>Wrk: 403 Forbidden
+    end
 ```
 
 ## 5. Proces 4: Rezerwacja zasobu naziemnego (GSE)
 
 ```mermaid
 flowchart TD
-    A([Start: Planista rezerwuje sprzęt GSE]) --> B["Sprawdź status sprzętu w AF_RESOURCE"]
-    B --> C{"Status = AWARIA / SERWIS / WYLACZONY?"}
-    C -- Tak --> D["Blokada 409 Conflict + alert w audycie"]
-    C -- Nie --> E["ReservationConflictValidator sprawdza kolizję przedziałów"]
-    E --> F{"Nakłada się z istniejącą rezerwacją?"}
-    F -- Tak --> D
-    F -- Nie --> G["Zapisz rezerwację POTWIERDZONA"]
-    G --> H["Publikuj ResourceReserved do audit-service"]
-    H --> I([Koniec: 201 Created])
+    A([Start: Planista rezerwuje sprzęt GSE]) --> B["Walidacja id_zadania w task-service"]
+    B --> C["Sprawdź status sprzętu w SCHEMA_RESOURCE"]
+    C --> D{"Status = AWARIA / SERWIS / WYLACZONY?"}
+    D -- Tak --> E["Blokada 409 Conflict + alert w audycie JSONL"]
+    D -- Nie --> F["ReservationConflictValidator sprawdza kolizję przedziałów"]
+    F --> G{"Nakłada się z istniejącą rezerwacją?"}
+    G -- Tak --> E
+    G -- Nie --> H["Zapisz rezerwację POTWIERDZONA"]
+    H --> I["Publikuj ResourceReserved do AuditLogStore"]
+    I --> J([Koniec: 201 Created])
 ```

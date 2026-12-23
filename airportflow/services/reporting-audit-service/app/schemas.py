@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -22,24 +22,13 @@ class AuditEventOut(BaseModel):
     utworzono_at: datetime
 
 
-class AirlineActivityItem(BaseModel):
+class AirlineOperationsItem(BaseModel):
     linia_kod: str
     linia_nazwa: str
     liczba_lotow: int
     udzial_procent: float
-    liczba_pasazerow: int
     srednie_opoznienie_min: float
     punktualnosc_otp_proc: float
-    wspolczynnik_aktywnosci: float
-
-
-class PassengerForecastSlot(BaseModel):
-    godzina: str
-    liczba_operacji: int
-    prognozowani_pasazerowie: int
-    rekomendowane_bramki: int
-    rekomendowany_personel: int
-    poziom_obciazenia: str
 
 
 class DashboardSummary(BaseModel):
@@ -49,20 +38,23 @@ class DashboardSummary(BaseModel):
     loty_aktywne: int
     loty_opoznione: int
     punktualnosc_otp_proc: float
-    pasazerowie_lacznie: int
     loty_wg_statusu: Dict[str, int]
     zadania_lacznie: int
     zadania_wg_statusu: Dict[str, int]
+    zadania_wg_priorytetu: Dict[str, int]
     przydzialy_aktywne: int
+    pasy_aktywne: int
+    pasy_lacznie: int
     bramki_dostepne: int
     bramki_lacznie: int
     stanowiska_wolne: int
     stanowiska_lacznie: int
+    zmiany_aktywne: int
+    przypisania_lacznie: int
     zasoby_dostepne: int
     zasoby_lacznie: int
     rezerwacje_aktywne: int
     zdarzenia_audytowe_lacznie: int
     ostrzezenia_i_bledy: int
-    aktywnosc_linii: List[AirlineActivityItem]
-    prognoza_pasazerow: List[PassengerForecastSlot]
+    statystyki_linii: List[AirlineOperationsItem]
     uslugi_status: Dict[str, str]

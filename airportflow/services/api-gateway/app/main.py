@@ -49,13 +49,27 @@ PUBLIC_PATHS = {
     "/api/v1/health/cluster",
 }
 
-# Prosty sliding-window Rate Limiter w pamieci per adres IP klienta
+# Prosty sliding-window Rate Limiter w pamieci per adres IP klienta (ograniczony rozmiar mapy)
+MAX_RATE_BUCKET_IPS = 10_000
 _rate_buckets: Dict[str, Deque[float]] = defaultdict(deque)
+
+
+def _evict_stale_buckets(now: float, window: float) -> None:
+    stale_keys = [ip for ip, b in _rate_buckets.items() if not b or (now - b[-1]) > window]
+    for ip in stale_keys:
+        _rate_buckets.pop(ip, None)
+    if len(_rate_buckets) >= MAX_RATE_BUCKET_IPS:
+        overflow = len(_rate_buckets) - MAX_RATE_BUCKET_IPS + 1
+        oldest = sorted(_rate_buckets.items(), key=lambda item: item[1][-1] if item[1] else 0.0)[:overflow]
+        for ip, _ in oldest:
+            _rate_buckets.pop(ip, None)
 
 
 def _check_rate_limit(client_ip: str) -> bool:
     now = time.monotonic()
     window = 60.0
+    if client_ip not in _rate_buckets and len(_rate_buckets) >= MAX_RATE_BUCKET_IPS:
+        _evict_stale_buckets(now, window)
     bucket = _rate_buckets[client_ip]
     while bucket and (now - bucket[0]) > window:
         bucket.popleft()
@@ -72,6 +86,8 @@ def _resolve_target_service(path: str) -> str:
     raise HTTPException(status_code=404, detail=f"Nie znaleziono trasy dla sciezki: {path}")
 
 
+_cors_origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip() and o.strip() != "*"]
+
 app = FastAPI(
     title="AirportFlow API Gateway",
     description="Centralna brama API: routing, weryfikacja JWT, rate limiting, Circuit Breaker i agregacja healthcheck.",
@@ -79,10 +95,10 @@ app = FastAPI(
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in settings.cors_origins.split(",")],
+    allow_origins=_cors_origins or ["http://localhost:8080"],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Internal-Token"],
 )
 
 

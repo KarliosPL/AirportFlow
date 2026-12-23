@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -19,11 +20,11 @@ def validate_reservation(
     zasob: ZasobNaziemny,
     czas_od: datetime,
     czas_do: datetime,
-    exclude_reservation_id: int = None,
+    exclude_reservation_id: Optional[int] = None,
 ) -> None:
     if zasob.status in ("AWARIA", "SERWIS", "WYLACZONY"):
         raise ResourceConflictError(
-            f"Zasob {zasob.nazwa} ({zasob.nr_inwentarzowy}) nie jest dostepny — status: {zasob.status}."
+            f"Zasob {zasob.typ_zasobu} ({zasob.nr_inwentarzowy}) nie jest dostepny — status: {zasob.status}."
         )
 
     validate_time_range(czas_od, czas_do, "Rezerwacja zasobu")

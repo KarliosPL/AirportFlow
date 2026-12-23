@@ -10,29 +10,25 @@ RESOURCE_STATUS = Literal["DOSTEPNY", "ZAREZERWOWANY", "W_UZYCIU", "SERWIS", "AW
 
 class ResourceCreate(BaseModel):
     id_lotniska: int = 1
-    nazwa: str = Field(..., min_length=2, max_length=120)
-    typ: str = Field(..., min_length=2, max_length=50)
-    nr_inwentarzowy: str = Field(..., min_length=2, max_length=40)
+    typ_zasobu: str = Field(..., min_length=2, max_length=40)
+    nr_inwentarzowy: str = Field(..., min_length=2, max_length=30)
     status: RESOURCE_STATUS = "DOSTEPNY"
-    data_przegladu: Optional[date] = None
-    uwagi: Optional[str] = None
+    ostatni_przeglad: Optional[date] = None
 
 
 class ResourceStatusUpdate(BaseModel):
     status: RESOURCE_STATUS
-    uwagi: Optional[str] = None
+    ostatni_przeglad: Optional[date] = None
 
 
 class ResourceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id_zasobu: int
     id_lotniska: int
-    nazwa: str
-    typ: str
+    typ_zasobu: str
     nr_inwentarzowy: str
     status: str
-    data_przegladu: Optional[date] = None
-    uwagi: Optional[str] = None
+    ostatni_przeglad: Optional[date] = None
 
 
 class ReservationCreate(BaseModel):
@@ -51,5 +47,3 @@ class ReservationOut(BaseModel):
     czas_od: datetime
     czas_do: datetime
     status: str
-    utworzyl_id: Optional[int] = None
-    utworzono_at: datetime

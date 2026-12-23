@@ -16,40 +16,53 @@ assert spec.loader is not None
 spec.loader.exec_module(analytics)
 
 
-def test_compute_airline_activity_ranking():
+def test_no_passenger_forecast_function():
+    assert not hasattr(analytics, "forecast_passenger_traffic")
+    assert hasattr(analytics, "compute_airline_operations")
+
+
+def test_compute_airline_operations_ranking():
     sample_flights = [
-        {"linia_kod": "LO", "linia_nazwa": "PLL LOT", "liczba_pasazerow": 180, "minuty_opoznienia": 0, "status": "ZAKONCZONY"},
-        {"linia_kod": "LO", "linia_nazwa": "PLL LOT", "liczba_pasazerow": 220, "minuty_opoznienia": 10, "status": "BOARDING"},
-        {"linia_kod": "FR", "linia_nazwa": "Ryanair", "liczba_pasazerow": 160, "minuty_opoznienia": 40, "status": "OPOZNIONY"},
+        {
+            "linia_kod": "LO",
+            "linia_nazwa": "PLL LOT",
+            "minuty_opoznienia": 0,
+            "status": "ZAKONCZONY",
+        },
+        {
+            "linia_kod": "LO",
+            "linia_nazwa": "PLL LOT",
+            "minuty_opoznienia": 10,
+            "status": "BOARDING",
+        },
+        {
+            "linia_kod": "FR",
+            "linia_nazwa": "Ryanair",
+            "minuty_opoznienia": 40,
+            "status": "OPOZNIONY",
+        },
     ]
-    res = analytics.compute_airline_activity(sample_flights)
+    res = analytics.compute_airline_operations(sample_flights)
     assert len(res) == 2
-    assert res[0]["linia_kod"] == "LO"
-    assert res[0]["punktualnosc_otp_proc"] == 100.0
-    assert res[1]["linia_kod"] == "FR"
-    assert res[1]["punktualnosc_otp_proc"] == 0.0
+
+    lo = res[0]
+    assert lo["linia_kod"] == "LO"
+    assert lo["linia_nazwa"] == "PLL LOT"
+    assert lo["liczba_lotow"] == 2
+    assert lo["punktualnosc_otp_proc"] == 100.0
+    assert lo["srednie_opoznienie_min"] == 5.0
+    assert lo["udzial_procent"] == round(2 / 3 * 100.0, 1)
+
+    fr = res[1]
+    assert fr["linia_kod"] == "FR"
+    assert fr["liczba_lotow"] == 1
+    assert fr["punktualnosc_otp_proc"] == 0.0
+    assert fr["srednie_opoznienie_min"] == 40.0
+
+    for row in res:
+        for key in row:
+            assert "pasazer" not in key.lower()
 
 
-def test_forecast_passenger_traffic_windows():
-    sample_flights = [
-        {
-            "typ_operacji": "ODLOT",
-            "status": "ZAPLANOWANY",
-            "planowany_wylot": "2026-12-10T10:15:00",
-            "liczba_pasazerow": 200,
-            "liczba_miejsc": 220,
-        },
-        {
-            "typ_operacji": "ODLOT",
-            "status": "ZAPLANOWANY",
-            "planowany_wylot": "2026-12-10T10:45:00",
-            "liczba_pasazerow": 180,
-            "liczba_miejsc": 190,
-        },
-    ]
-    res = analytics.forecast_passenger_traffic(sample_flights)
-    assert len(res) == 1
-    assert res[0]["godzina"] == "10:00"
-    assert res[0]["prognozowani_pasazerowie"] == 380
-    assert res[0]["poziom_obciazenia"] == "WYSOKIE"
-    assert res[0]["rekomendowane_bramki"] >= 2
+def test_compute_airline_operations_empty():
+    assert analytics.compute_airline_operations([]) == []

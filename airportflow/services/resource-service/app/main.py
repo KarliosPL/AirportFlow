@@ -17,6 +17,7 @@ from airportflow_common.database import (
     create_session_factory,
     db_session_dependency,
 )
+from airportflow_common.http_client import ResilientServiceClient
 from airportflow_common.logging_utils import configure_logging
 from airportflow_common.schemas import HealthResponse
 from airportflow_common.security import (
@@ -43,12 +44,75 @@ SessionLocal = create_session_factory(engine)
 get_db = db_session_dependency(SessionLocal)
 get_current_user = make_auth_dependency(settings)
 audit = AuditPublisher(settings, logger)
+http_client = ResilientServiceClient(timeout=settings.http_timeout_seconds, retries=settings.http_retries)
 
 
 def _auth_or_internal(request: Request) -> None:
     if request.headers.get("X-Internal-Token") == get_internal_service_token():
         return
     get_current_user(request)
+
+
+def _strict_validation() -> bool:
+    return bool(getattr(settings, "strict_cross_service_validation", True))
+
+
+async def _validate_airport_exists(airport_id: int) -> None:
+    headers = {"X-Internal-Token": get_internal_service_token()}
+    try:
+        resp = await http_client.request(
+            "GET",
+            settings.service_urls["infrastructure"],
+            "/api/v1/airports",
+            headers=headers,
+        )
+        if resp.status_code == 404:
+            raise HTTPException(status_code=404, detail=f"Lotnisko ID={airport_id} nie istnieje.")
+        if resp.status_code != 200:
+            raise RuntimeError(f"infrastructure-service HTTP {resp.status_code}")
+        airports = resp.json()
+        if not any(int(a.get("id_lotniska")) == airport_id for a in airports):
+            raise HTTPException(status_code=404, detail=f"Lotnisko ID={airport_id} nie istnieje.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if _strict_validation():
+            raise HTTPException(
+                status_code=503,
+                detail=f"Nie mozna zweryfikowac lotniska ID={airport_id} — usluga infrastructure-service jest niedostepna.",
+            ) from exc
+        logger.warning(
+            "Nie zweryfikowano lotniska (infrastructure-service unavailable)",
+            extra={"extra_data": {"airport_id": airport_id, "error": str(exc)}},
+        )
+
+
+async def _validate_task_exists(task_id: int) -> None:
+    headers = {"X-Internal-Token": get_internal_service_token()}
+    try:
+        resp = await http_client.request(
+            "GET",
+            settings.service_urls["task"],
+            f"/api/v1/tasks/{task_id}",
+            headers=headers,
+            allow_404=True,
+        )
+        if resp.status_code == 404:
+            raise HTTPException(status_code=404, detail=f"Zadanie ID={task_id} nie istnieje.")
+        if resp.status_code >= 500:
+            raise RuntimeError(f"task-service HTTP {resp.status_code}")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if _strict_validation():
+            raise HTTPException(
+                status_code=503,
+                detail=f"Nie mozna zweryfikowac zadania ID={task_id} — usluga task-service jest niedostepna.",
+            ) from exc
+        logger.warning(
+            "Nie zweryfikowano zadania (task-service unavailable)",
+            extra={"extra_data": {"task_id": task_id, "error": str(exc)}},
+        )
 
 
 @asynccontextmanager
@@ -90,15 +154,15 @@ def health(db: Session = Depends(get_db)) -> HealthResponse:
 def list_resources(
     request: Request,
     status_filter: Optional[str] = Query(default=None, alias="status"),
-    typ: Optional[str] = Query(default=None),
+    typ_zasobu: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ) -> List[ResourceOut]:
     _auth_or_internal(request)
     q = db.query(ZasobNaziemny)
     if status_filter:
         q = q.filter(ZasobNaziemny.status == status_filter.upper())
-    if typ:
-        q = q.filter(ZasobNaziemny.typ == typ.upper())
+    if typ_zasobu:
+        q = q.filter(ZasobNaziemny.typ_zasobu == typ_zasobu.upper())
     return q.order_by(ZasobNaziemny.nr_inwentarzowy.asc()).all()
 
 
@@ -109,6 +173,8 @@ async def create_resource(
     db: Session = Depends(get_db),
 ) -> ResourceOut:
     require_roles(actor, {"ADMIN", "MANAGER", "PLANNER"})
+    await _validate_airport_exists(payload.id_lotniska)
+
     inv = payload.nr_inwentarzowy.strip().upper()
     if db.query(ZasobNaziemny).filter(ZasobNaziemny.nr_inwentarzowy == inv).first():
         raise HTTPException(status_code=409, detail=f"Zasob {inv} juz istnieje.")
@@ -121,7 +187,7 @@ async def create_resource(
         entity_type="ZasobNaziemny",
         entity_id=obj.id_zasobu,
         actor=actor,
-        summary=f"Dodano zasob naziemny {obj.nazwa} ({obj.nr_inwentarzowy})",
+        summary=f"Dodano zasob naziemny {obj.typ_zasobu} ({obj.nr_inwentarzowy})",
     )
     return obj
 
@@ -139,8 +205,8 @@ async def update_resource_status(
         raise HTTPException(status_code=404, detail="Zasob nie istnieje.")
     old_status = obj.status
     obj.status = payload.status
-    if payload.uwagi is not None:
-        obj.uwagi = payload.uwagi
+    if payload.ostatni_przeglad is not None:
+        obj.ostatni_przeglad = payload.ostatni_przeglad
     db.commit()
     db.refresh(obj)
     await audit.publish(
@@ -180,6 +246,8 @@ async def create_reservation(
     if not zasob:
         raise HTTPException(status_code=404, detail=f"Zasob ID={payload.id_zasobu} nie istnieje.")
 
+    await _validate_task_exists(payload.id_zadania)
+
     try:
         validate_reservation(
             db,
@@ -200,7 +268,7 @@ async def create_reservation(
         )
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    rez = RezerwacjaZasobu(**payload.model_dump(), utworzyl_id=int(actor["sub"]))
+    rez = RezerwacjaZasobu(**payload.model_dump())
     db.add(rez)
     db.commit()
     db.refresh(rez)

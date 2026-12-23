@@ -27,6 +27,7 @@ from airportflow_common.security import (
 
 from .models import Bramka, Lotnisko, PasStartowy, StanowiskoPostojowe
 from .schemas import (
+    AirportCreate,
     AirportOut,
     GateCreate,
     GateOut,
@@ -51,6 +52,30 @@ def _auth_or_internal(request: Request) -> None:
     if request.headers.get("X-Internal-Token") == get_internal_service_token():
         return
     get_current_user(request)
+
+
+def _to_airport_out(a: Lotnisko) -> AirportOut:
+    return AirportOut(
+        id_lotniska=a.id_lotniska,
+        kod_iata=a.kod_iata.strip(),
+        kod_icao=a.kod_icao.strip(),
+        nazwa=a.nazwa,
+        miasto=a.miasto,
+        kraj=a.kraj,
+        strefa_czasowa=a.strefa_czasowa,
+        status=a.status,
+    )
+
+
+def _to_stand_out(s: StanowiskoPostojowe) -> StandOut:
+    return StandOut(
+        id_stanowiska=s.id_stanowiska,
+        id_lotniska=s.id_lotniska,
+        numer_stanowiska=s.numer_stanowiska,
+        max_kategoria_icao=s.max_kategoria_icao.strip(),
+        czy_rekaw=bool(s.czy_rekaw),
+        status=s.status,
+    )
 
 
 @asynccontextmanager
@@ -91,7 +116,43 @@ def health(db: Session = Depends(get_db)) -> HealthResponse:
 @app.get("/api/v1/airports", response_model=List[AirportOut], tags=["Airports"])
 def list_airports(request: Request, db: Session = Depends(get_db)) -> List[AirportOut]:
     _auth_or_internal(request)
-    return db.query(Lotnisko).order_by(Lotnisko.id_lotniska.asc()).all()
+    rows = db.query(Lotnisko).order_by(Lotnisko.id_lotniska.asc()).all()
+    return [_to_airport_out(a) for a in rows]
+
+
+@app.post("/api/v1/airports", response_model=AirportOut, status_code=201, tags=["Airports"])
+async def create_airport(
+    payload: AirportCreate,
+    actor: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AirportOut:
+    require_roles(actor, {"ADMIN", "MANAGER"})
+    iata = payload.kod_iata.strip().upper()
+    icao = payload.kod_icao.strip().upper()
+    if db.query(Lotnisko).filter(Lotnisko.kod_iata == iata).first():
+        raise HTTPException(status_code=409, detail=f"Lotnisko o kodzie IATA {iata} juz istnieje.")
+    if db.query(Lotnisko).filter(Lotnisko.kod_icao == icao).first():
+        raise HTTPException(status_code=409, detail=f"Lotnisko o kodzie ICAO {icao} juz istnieje.")
+    airport = Lotnisko(
+        kod_iata=iata,
+        kod_icao=icao,
+        nazwa=payload.nazwa.strip(),
+        miasto=payload.miasto.strip(),
+        kraj=payload.kraj.strip(),
+        strefa_czasowa=payload.strefa_czasowa.strip(),
+        status=payload.status,
+    )
+    db.add(airport)
+    db.commit()
+    db.refresh(airport)
+    await audit.publish(
+        event_type="AirportCreated",
+        entity_type="Lotnisko",
+        entity_id=airport.id_lotniska,
+        actor=actor,
+        summary=f"Dodano lotnisko {iata}/{icao} - {airport.nazwa}",
+    )
+    return _to_airport_out(airport)
 
 
 @app.get("/api/v1/runways", response_model=List[RunwayOut], tags=["Runways"])
@@ -114,6 +175,8 @@ async def create_runway(
     db: Session = Depends(get_db),
 ) -> RunwayOut:
     require_roles(actor, {"ADMIN", "MANAGER"})
+    if not db.query(Lotnisko).filter(Lotnisko.id_lotniska == payload.id_lotniska).first():
+        raise HTTPException(status_code=404, detail=f"Lotnisko ID={payload.id_lotniska} nie istnieje.")
     r = PasStartowy(**payload.model_dump())
     db.add(r)
     db.commit()
@@ -162,7 +225,8 @@ def list_stands(
     q = db.query(StanowiskoPostojowe)
     if airport_id is not None:
         q = q.filter(StanowiskoPostojowe.id_lotniska == airport_id)
-    return q.order_by(StanowiskoPostojowe.numer.asc()).all()
+    rows = q.order_by(StanowiskoPostojowe.numer_stanowiska.asc()).all()
+    return [_to_stand_out(s) for s in rows]
 
 
 @app.post("/api/v1/stands", response_model=StandOut, status_code=201, tags=["Stands"])
@@ -172,11 +236,20 @@ async def create_stand(
     db: Session = Depends(get_db),
 ) -> StandOut:
     require_roles(actor, {"ADMIN", "MANAGER"})
+    if not db.query(Lotnisko).filter(Lotnisko.id_lotniska == payload.id_lotniska).first():
+        raise HTTPException(status_code=404, detail=f"Lotnisko ID={payload.id_lotniska} nie istnieje.")
     s = StanowiskoPostojowe(**payload.model_dump())
     db.add(s)
     db.commit()
     db.refresh(s)
-    return s
+    await audit.publish(
+        event_type="StandCreated",
+        entity_type="StanowiskoPostojowe",
+        entity_id=s.id_stanowiska,
+        actor=actor,
+        summary=f"Dodano stanowisko postojowe {s.numer_stanowiska}",
+    )
+    return _to_stand_out(s)
 
 
 @app.patch("/api/v1/stands/{stand_id}/status", response_model=StandOut, tags=["Stands"])
@@ -198,9 +271,9 @@ async def update_stand_status(
         entity_type="StanowiskoPostojowe",
         entity_id=s.id_stanowiska,
         actor=actor,
-        summary=f"Stanowisko {s.numer} -> {s.status}",
+        summary=f"Stanowisko {s.numer_stanowiska} -> {s.status}",
     )
-    return s
+    return _to_stand_out(s)
 
 
 @app.get("/api/v1/gates", response_model=List[GateOut], tags=["Gates"])
@@ -213,7 +286,7 @@ def list_gates(
     q = db.query(Bramka)
     if airport_id is not None:
         q = q.filter(Bramka.id_lotniska == airport_id)
-    return q.order_by(Bramka.terminal.asc(), Bramka.numer.asc()).all()
+    return q.order_by(Bramka.terminal.asc(), Bramka.numer_bramki.asc()).all()
 
 
 @app.post("/api/v1/gates", response_model=GateOut, status_code=201, tags=["Gates"])
@@ -223,10 +296,22 @@ async def create_gate(
     db: Session = Depends(get_db),
 ) -> GateOut:
     require_roles(actor, {"ADMIN", "MANAGER"})
+    if not db.query(Lotnisko).filter(Lotnisko.id_lotniska == payload.id_lotniska).first():
+        raise HTTPException(status_code=404, detail=f"Lotnisko ID={payload.id_lotniska} nie istnieje.")
+    if payload.id_stanowiska is not None:
+        if not db.query(StanowiskoPostojowe).filter(StanowiskoPostojowe.id_stanowiska == payload.id_stanowiska).first():
+            raise HTTPException(status_code=404, detail=f"Stanowisko ID={payload.id_stanowiska} nie istnieje.")
     g = Bramka(**payload.model_dump())
     db.add(g)
     db.commit()
     db.refresh(g)
+    await audit.publish(
+        event_type="GateCreated",
+        entity_type="Bramka",
+        entity_id=g.id_bramki,
+        actor=actor,
+        summary=f"Dodano bramke {g.terminal}/{g.numer_bramki}",
+    )
     return g
 
 
@@ -249,6 +334,6 @@ async def update_gate_status(
         entity_type="Bramka",
         entity_id=g.id_bramki,
         actor=actor,
-        summary=f"Bramka {g.numer} -> {g.status}",
+        summary=f"Bramka {g.numer_bramki} -> {g.status}",
     )
     return g

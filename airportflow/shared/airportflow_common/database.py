@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from typing import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import BigInteger, Integer, create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 Base = declarative_base()
+
+# Oracle/ANSI BIGINT (NUMBER(19)) przy zachowaniu AUTOINCREMENT INTEGER w SQLite.
+BIGINT_PK = BigInteger().with_variant(Integer, "sqlite")
 
 
 def create_service_engine(db_url: str, echo: bool = False) -> Engine:

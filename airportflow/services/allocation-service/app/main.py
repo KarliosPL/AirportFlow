@@ -63,6 +63,8 @@ async def lifespan(_app: FastAPI):
         seed_allocations(db)
     logger.info("Usluga allocation-service uruchomiona")
     yield
+    if hasattr(http_client, "aclose"):
+        await http_client.aclose()
 
 
 app = FastAPI(
@@ -116,14 +118,20 @@ async def create_allocation(
     require_roles(actor, {"ADMIN", "MANAGER", "OPERATOR"})
 
     # 1. Walidacja krzyzowa istnienia lotu (sekcja 17.3 Raportu 1)
+    flight: Optional[Dict[str, Any]] = None
     try:
         flight = await flight_client.get_flight(payload.id_lotu)
     except (CircuitBreakerOpenError, Exception) as exc:
-        logger.error("Blad komunikacji z flight-service", extra={"extra_data": {"error": str(exc)}})
-        raise HTTPException(status_code=503, detail=f"Usluga flight-service niedostepna: {exc}") from exc
-
-    if not flight:
-        raise HTTPException(status_code=404, detail=f"Lot ID={payload.id_lotu} nie istnieje w flight-service.")
+        if settings.strict_cross_service_validation:
+            logger.error("Blad komunikacji z flight-service", extra={"extra_data": {"error": str(exc)}})
+            raise HTTPException(status_code=503, detail=f"Usluga flight-service niedostepna: {exc}") from exc
+        logger.warning(
+            "Pominieto walidacje lotu (flight-service niedostepna)",
+            extra={"extra_data": {"error": str(exc), "id_lotu": payload.id_lotu}},
+        )
+    else:
+        if not flight:
+            raise HTTPException(status_code=404, detail=f"Lot ID={payload.id_lotu} nie istnieje w flight-service.")
 
     # 2. Walidacja zasobow i statusu konserwacji w infrastructure-service
     try:
@@ -132,7 +140,7 @@ async def create_allocation(
             runway = next((r for r in runways if r["id_pasa"] == payload.id_pasa), None)
             if not runway:
                 raise HTTPException(status_code=404, detail=f"Pas ID={payload.id_pasa} nie istnieje.")
-            if runway["status"] in ("KONSERWACJA", "WYLACZONY"):
+            if runway["status"] in ("KONSERWACJA", "ZAMKNIETY", "WYLACZONY"):
                 raise HTTPException(status_code=409, detail=f"Pas {runway['oznaczenie']} ma status {runway['status']}.")
 
         if payload.id_stanowiska is not None:
@@ -141,16 +149,23 @@ async def create_allocation(
             if not stand:
                 raise HTTPException(status_code=404, detail=f"Stanowisko ID={payload.id_stanowiska} nie istnieje.")
             if stand["status"] in ("KONSERWACJA", "WYLACZONE"):
-                raise HTTPException(status_code=409, detail=f"Stanowisko {stand['numer']} ma status {stand['status']}.")
-            validate_stand_icao_compatibility(flight, stand)
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Stanowisko {stand['numer_stanowiska']} ma status {stand['status']}.",
+                )
+            if flight is not None:
+                validate_stand_icao_compatibility(flight, stand)
 
         if payload.id_bramki is not None:
             gates = await infra_client.list_resource("gates")
             gate = next((g for g in gates if g["id_bramki"] == payload.id_bramki), None)
             if not gate:
                 raise HTTPException(status_code=404, detail=f"Bramka ID={payload.id_bramki} nie istnieje.")
-            if gate["status"] in ("KONSERWACJA", "WYLACZONA"):
-                raise HTTPException(status_code=409, detail=f"Bramka {gate['numer']} ma status {gate['status']}.")
+            if gate["status"] in ("KONSERWACJA", "ZAMKNIETA", "WYLACZONA"):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Bramka {gate['numer_bramki']} ma status {gate['status']}.",
+                )
     except AllocationConflictError as exc:
         await audit.publish(
             event_type="AllocationConflictDetected",
@@ -164,8 +179,13 @@ async def create_allocation(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Blad komunikacji z infrastructure-service", extra={"extra_data": {"error": str(exc)}})
-        raise HTTPException(status_code=503, detail=f"Usluga infrastructure-service niedostepna: {exc}") from exc
+        if settings.strict_cross_service_validation:
+            logger.error("Blad komunikacji z infrastructure-service", extra={"extra_data": {"error": str(exc)}})
+            raise HTTPException(status_code=503, detail=f"Usluga infrastructure-service niedostepna: {exc}") from exc
+        logger.warning(
+            "Pominieto walidacje zasobow infrastruktury (infrastructure-service niedostepna)",
+            extra={"extra_data": {"error": str(exc)}},
+        )
 
     # 3. Walidacja konfliktow czasowych (FR-10, R-03)
     try:
@@ -191,20 +211,18 @@ async def create_allocation(
         )
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    alloc = PrzydzialInfrastruktury(
-        **payload.model_dump(),
-        utworzyl_id=int(actor["sub"]),
-    )
+    alloc = PrzydzialInfrastruktury(**payload.model_dump())
     db.add(alloc)
     db.commit()
     db.refresh(alloc)
 
+    flight_label = flight.get("numer_lotu", payload.id_lotu) if flight else payload.id_lotu
     await audit.publish(
         event_type="AllocationCreated",
         entity_type="PrzydzialInfrastruktury",
         entity_id=alloc.id_przydzialu,
         actor=actor,
-        summary=f"Przydzielono infrastrukture do lotu {flight.get('numer_lotu', payload.id_lotu)}",
+        summary=f"Przydzielono infrastrukture do lotu {flight_label}",
         details={"id_przydzialu": alloc.id_przydzialu, "id_lotu": alloc.id_lotu},
     )
     return alloc
@@ -229,7 +247,7 @@ async def update_allocation(
     new_stand = payload.id_stanowiska if payload.id_stanowiska is not None else alloc.id_stanowiska
     new_gate = payload.id_bramki if payload.id_bramki is not None else alloc.id_bramki
 
-    if new_status in ("AKTYWNY", "PLANOWANY"):
+    if new_status in ("AKTYWNY", "PLANOWANY", "ZAPLANOWANY"):
         try:
             validate_no_conflicts(
                 db,
@@ -245,14 +263,14 @@ async def update_allocation(
         except AllocationConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    if payload.typ_operacji is not None:
+        alloc.typ_operacji = payload.typ_operacji
     alloc.czas_od = new_start
     alloc.czas_do = new_end
     alloc.id_pasa = new_runway
     alloc.id_stanowiska = new_stand
     alloc.id_bramki = new_gate
     alloc.status = new_status
-    if payload.uwagi is not None:
-        alloc.uwagi = payload.uwagi
     db.commit()
     db.refresh(alloc)
     await audit.publish(

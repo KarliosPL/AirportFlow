@@ -30,6 +30,8 @@ def service_loader(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], 
         os.environ["DB_MODE"] = "sqlite"
         os.environ["DATA_DIR"] = str(data_dir)
         os.environ["ENABLE_AUDIT_PUBLISH"] = "false"
+        os.environ["STRICT_CROSS_SERVICE_VALIDATION"] = "false"
+        os.environ["AUDIT_LOG_PATH"] = str(data_dir / "audit_events.jsonl")
         os.environ.pop("DATABASE_URL", None)
 
         # Wyczysc poprzedni alias pakietu 'app' z sys.modules, aby uniknac kolizji nazw

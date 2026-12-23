@@ -1,38 +1,34 @@
 from __future__ import annotations
 
-from datetime import datetime
-
-from sqlalchemy import Column, Date, DateTime, ForeignKey, Integer, String
+from sqlalchemy import BigInteger, Column, Date, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import relationship
 
 from airportflow_common.database import Base
 
+BIGINT_PK = BigInteger().with_variant(Integer, "sqlite")
+
 
 class ZasobNaziemny(Base):
-    __tablename__ = "Zasoby_Naziemne"
+    __tablename__ = "zasoby_naziemne"
 
     id_zasobu = Column(Integer, primary_key=True, autoincrement=True)
     id_lotniska = Column(Integer, nullable=False, default=1)
-    nazwa = Column(String(120), nullable=False)
-    typ = Column(String(50), nullable=False)
-    nr_inwentarzowy = Column(String(40), unique=True, nullable=False)
-    status = Column(String(30), nullable=False, default="DOSTEPNY", index=True)
-    data_przegladu = Column(Date, nullable=True)
-    uwagi = Column(String(500), nullable=True)
+    typ_zasobu = Column(String(40), nullable=False)
+    nr_inwentarzowy = Column(String(30), unique=True, nullable=False)
+    status = Column(String(20), nullable=False, default="DOSTEPNY", index=True)
+    ostatni_przeglad = Column(Date, nullable=True)
 
     rezerwacje = relationship("RezerwacjaZasobu", back_populates="zasob")
 
 
 class RezerwacjaZasobu(Base):
-    __tablename__ = "Rezerwacje_Zasobow"
+    __tablename__ = "rezerwacje_zasobow"
 
-    id_rezerwacji = Column(Integer, primary_key=True, autoincrement=True)
-    id_zasobu = Column(Integer, ForeignKey("Zasoby_Naziemne.id_zasobu"), nullable=False, index=True)
-    id_zadania = Column(Integer, nullable=False, index=True)
+    id_rezerwacji = Column(BIGINT_PK, primary_key=True, autoincrement=True)
+    id_zasobu = Column(Integer, ForeignKey("zasoby_naziemne.id_zasobu"), nullable=False, index=True)
+    id_zadania = Column(BIGINT_PK, nullable=False, index=True)
     czas_od = Column(DateTime, nullable=False)
     czas_do = Column(DateTime, nullable=False)
-    status = Column(String(30), nullable=False, default="POTWIERDZONA", index=True)
-    utworzyl_id = Column(Integer, nullable=True)
-    utworzono_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    status = Column(String(20), nullable=False, default="POTWIERDZONA", index=True)
 
     zasob = relationship("ZasobNaziemny", back_populates="rezerwacje")

@@ -15,6 +15,10 @@ x-common-env: &common-env
   ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:-AirportFlowSvc2026!}
   JWT_SECRET: ${JWT_SECRET:-airportflow-dev-secret-change-in-production-2026}
   JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-480}
+  INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-airportflow-internal-mesh-2026}
+  STRICT_CROSS_SERVICE_VALIDATION: ${STRICT_CROSS_SERVICE_VALIDATION:-true}
+  MAIN_AIRPORT_ID: ${MAIN_AIRPORT_ID:-1}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost:8000,http://127.0.0.1:8000}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   HTTP_TIMEOUT_SECONDS: ${HTTP_TIMEOUT_SECONDS:-4.0}
   HTTP_RETRIES: ${HTTP_RETRIES:-2}
@@ -34,6 +38,7 @@ services:
     restart: unless-stopped
     environment:
       ORACLE_PASSWORD: ${ORACLE_PASSWORD:-AirportFlowSys2026!}
+      ORACLE_APP_PASSWORD: ${ORACLE_APP_PASSWORD:-AirportFlowSvc2026!}
     volumes:
       - oracle_data_vol:/opt/oracle/oradata
       - ./db/oracle:/container-entrypoint-initdb.d:ro
@@ -54,7 +59,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
-      ORACLE_USER: AF_IDENTITY
+      ORACLE_USER: SCHEMA_IDENTITY
     depends_on:
       airportflow-oracle-db:
         condition: service_healthy
@@ -69,7 +74,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
-      ORACLE_USER: AF_FLIGHT
+      ORACLE_USER: SCHEMA_FLIGHT
     depends_on:
       airportflow-oracle-db:
         condition: service_healthy
@@ -84,7 +89,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
-      ORACLE_USER: AF_INFRASTRUCTURE
+      ORACLE_USER: SCHEMA_INFRA
     depends_on:
       airportflow-oracle-db:
         condition: service_healthy
@@ -99,7 +104,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
-      ORACLE_USER: AF_ALLOCATION
+      ORACLE_USER: SCHEMA_ALLOCATION
     depends_on:
       airportflow-oracle-db:
         condition: service_healthy
@@ -118,9 +123,11 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
-      ORACLE_USER: AF_TASK
+      ORACLE_USER: SCHEMA_TASK
     depends_on:
       airportflow-oracle-db:
+        condition: service_healthy
+      airportflow-flight-service:
         condition: service_healthy
     networks:
       - airportflow-net
@@ -133,7 +140,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
-      ORACLE_USER: AF_PERSONNEL
+      ORACLE_USER: SCHEMA_PERSONNEL
     depends_on:
       airportflow-oracle-db:
         condition: service_healthy
@@ -152,9 +159,11 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
-      ORACLE_USER: AF_RESOURCE
+      ORACLE_USER: SCHEMA_RESOURCE
     depends_on:
       airportflow-oracle-db:
+        condition: service_healthy
+      airportflow-task-service:
         condition: service_healthy
     networks:
       - airportflow-net
@@ -167,7 +176,9 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
-      ORACLE_USER: AF_REPORTING
+      ORACLE_USER: SCHEMA_REPORTING
+    volumes:
+      - reporting_audit_vol:/app/service/data
     depends_on:
       airportflow-oracle-db:
         condition: service_healthy
@@ -223,6 +234,7 @@ services:
 
 volumes:
   oracle_data_vol:
+  reporting_audit_vol:
 
 networks:
   airportflow-net:

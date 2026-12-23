@@ -35,6 +35,9 @@ def main() -> None:
     base_env = os.environ.copy()
     base_env["DB_MODE"] = "sqlite"
     base_env["DATA_DIR"] = str(DATA_DIR)
+    base_env["AUDIT_LOG_PATH"] = str(DATA_DIR / "audit_events.jsonl")
+    base_env["STRICT_CROSS_SERVICE_VALIDATION"] = "true"
+    base_env["MAIN_AIRPORT_ID"] = "1"
     base_env["PUBLIC_API_GATEWAY_URL"] = "http://localhost:8000"
 
     print("Uruchamianie klastra lokalnego AirportFlow (10 uslug)...")

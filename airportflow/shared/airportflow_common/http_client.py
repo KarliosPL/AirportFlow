@@ -58,6 +58,17 @@ class ResilientServiceClient:
         self._breakers: Dict[str, CircuitBreaker] = {}
         self.failure_threshold = failure_threshold
         self.recovery_timeout = recovery_timeout
+        self._client: Optional[httpx.AsyncClient] = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(timeout=self.timeout)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+        self._client = None
 
     def _breaker_for(self, base_url: str) -> CircuitBreaker:
         if base_url not in self._breakers:
@@ -87,17 +98,17 @@ class ResilientServiceClient:
 
         url = f"{base_url.rstrip('/')}/{path.lstrip('/')}"
         last_exc: Optional[Exception] = None
+        client = self._get_client()
 
         for attempt in range(self.retries + 1):
             try:
-                async with httpx.AsyncClient(timeout=self.timeout) as client:
-                    response = await client.request(
-                        method=method,
-                        url=url,
-                        headers=headers,
-                        params=params,
-                        json=json_body,
-                    )
+                response = await client.request(
+                    method=method,
+                    url=url,
+                    headers=headers,
+                    params=params,
+                    json=json_body,
+                )
                 if response.status_code >= 500:
                     breaker.record_failure()
                     if attempt < self.retries:

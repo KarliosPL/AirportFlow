@@ -33,7 +33,7 @@ def validate_no_conflicts(
 
     active_rows = (
         db.query(PrzydzialInfrastruktury)
-        .filter(PrzydzialInfrastruktury.status.in_(["AKTYWNY", "PLANOWANY"]))
+        .filter(PrzydzialInfrastruktury.status.in_(["AKTYWNY", "PLANOWANY", "ZAPLANOWANY"]))
         .all()
     )
 
@@ -60,10 +60,10 @@ def validate_no_conflicts(
 
 
 def validate_stand_icao_compatibility(flight: Dict, stand: Dict) -> None:
-    ac_cat = str(flight.get("samolot_kategoria_icao", "C")).upper()
-    st_cat = str(stand.get("max_kategoria_icao", "F")).upper()
+    ac_cat = str(flight.get("samolot_kategoria_icao", "C")).strip().upper()
+    st_cat = str(stand.get("max_kategoria_icao", "F")).strip().upper()
     if ICAO_ORDER.get(ac_cat, 3) > ICAO_ORDER.get(st_cat, 6):
         raise AllocationConflictError(
             f"Niekompatybilna kategoria ICAO: samolot wymaga kategorii {ac_cat}, "
-            f"a stanowisko {stand.get('numer')} obsluguje maksymalnie {st_cat}."
+            f"a stanowisko {stand.get('numer_stanowiska')} obsluguje maksymalnie {st_cat}."
         )

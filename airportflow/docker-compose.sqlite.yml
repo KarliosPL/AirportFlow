@@ -7,6 +7,10 @@ x-lite-env: &lite-env
   DB_MODE: sqlite
   DATA_DIR: /app/service/data
   JWT_SECRET: ${JWT_SECRET:-airportflow-dev-secret-change-in-production-2026}
+  INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-airportflow-internal-mesh-2026}
+  STRICT_CROSS_SERVICE_VALIDATION: ${STRICT_CROSS_SERVICE_VALIDATION:-true}
+  MAIN_AIRPORT_ID: ${MAIN_AIRPORT_ID:-1}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost:8000,http://127.0.0.1:8000}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   IDENTITY_SERVICE_URL: http://airportflow-identity-service:8001
   FLIGHT_SERVICE_URL: http://airportflow-flight-service:8002
@@ -59,6 +63,8 @@ services:
     restart: unless-stopped
     environment: *lite-env
     volumes: [task_data:/app/service/data]
+    depends_on:
+      airportflow-flight-service: { condition: service_healthy }
     networks: [airportflow-net]
 
   airportflow-personnel-service:
@@ -67,6 +73,9 @@ services:
     restart: unless-stopped
     environment: *lite-env
     volumes: [personnel_data:/app/service/data]
+    depends_on:
+      airportflow-task-service: { condition: service_healthy }
+      airportflow-identity-service: { condition: service_healthy }
     networks: [airportflow-net]
 
   airportflow-resource-service:
@@ -75,6 +84,8 @@ services:
     restart: unless-stopped
     environment: *lite-env
     volumes: [resource_data:/app/service/data]
+    depends_on:
+      airportflow-task-service: { condition: service_healthy }
     networks: [airportflow-net]
 
   airportflow-reporting-audit-service:
@@ -82,7 +93,7 @@ services:
     container_name: airportflow-reporting-audit-service
     restart: unless-stopped
     environment: *lite-env
-    volumes: [reporting_data:/app/service/data]
+    volumes: [reporting_audit_vol:/app/service/data]
     networks: [airportflow-net]
 
   airportflow-api-gateway:
@@ -121,7 +132,7 @@ volumes:
   task_data:
   personnel_data:
   resource_data:
-  reporting_data:
+  reporting_audit_vol:
 
 networks:
   airportflow-net:

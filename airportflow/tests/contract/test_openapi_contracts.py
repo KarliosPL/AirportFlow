@@ -5,13 +5,39 @@ import pytest
 ALL_SERVICES = [
     ("api-gateway", ["/health", "/api/v1/health/cluster"]),
     ("identity-service", ["/health", "/api/v1/auth/login", "/api/v1/users", "/api/v1/roles"]),
-    ("flight-service", ["/health", "/api/v1/flights", "/api/v1/airlines", "/api/v1/aircraft"]),
-    ("infrastructure-service", ["/health", "/api/v1/airports", "/api/v1/runways", "/api/v1/stands", "/api/v1/gates"]),
+    (
+        "flight-service",
+        [
+            "/health",
+            "/api/v1/flights",
+            "/api/v1/flights/history/all",
+            "/api/v1/airlines",
+            "/api/v1/aircraft",
+        ],
+    ),
+    (
+        "infrastructure-service",
+        [
+            "/health",
+            "/api/v1/airports",
+            "/api/v1/runways",
+            "/api/v1/stands",
+            "/api/v1/gates",
+        ],
+    ),
     ("allocation-service", ["/health", "/api/v1/allocations"]),
-    ("task-service", ["/health", "/api/v1/tasks"]),
+    ("task-service", ["/health", "/api/v1/tasks", "/api/v1/tasks/{task_id}/status"]),
     ("personnel-service", ["/health", "/api/v1/shifts", "/api/v1/assignments"]),
     ("resource-service", ["/health", "/api/v1/resources", "/api/v1/reservations"]),
-    ("reporting-audit-service", ["/health", "/api/v1/audit/events", "/api/v1/reports/dashboard"]),
+    (
+        "reporting-audit-service",
+        [
+            "/health",
+            "/api/v1/audit/events",
+            "/api/v1/reports/dashboard",
+            "/api/v1/reports/flights/export.csv",
+        ],
+    ),
 ]
 
 

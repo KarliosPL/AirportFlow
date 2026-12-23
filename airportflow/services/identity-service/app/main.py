@@ -17,6 +17,7 @@ from airportflow_common.database import (
     create_session_factory,
     db_session_dependency,
 )
+from airportflow_common.http_client import CircuitBreakerOpenError, ResilientServiceClient
 from airportflow_common.logging_utils import configure_logging
 from airportflow_common.schemas import HealthResponse
 from airportflow_common.security import (
@@ -48,22 +49,68 @@ SessionLocal = create_session_factory(engine)
 get_db = db_session_dependency(SessionLocal)
 get_current_user = make_auth_dependency(settings)
 audit = AuditPublisher(settings, logger)
+http_client = ResilientServiceClient(
+    timeout=settings.http_timeout_seconds, retries=settings.http_retries
+)
 
 
 def _to_user_out(u: Uzytkownik) -> UserOut:
     return UserOut(
         id_uzytkownika=u.id_uzytkownika,
         id_roli=u.id_roli,
-        nazwa_roli=u.rola.nazwa if u.rola else "UNKNOWN",
+        nazwa_roli=u.rola.nazwa_roli if u.rola else "UNKNOWN",
         id_lotniska=u.id_lotniska,
         email=u.email,
         imie=u.imie,
         nazwisko=u.nazwisko,
         stanowisko=u.stanowisko,
-        telefon=u.telefon,
         aktywny=bool(u.aktywny),
-        utworzono_at=u.utworzono_at,
     )
+
+
+async def _validate_airport_exists(airport_id: Optional[int]) -> None:
+    if airport_id is None:
+        return
+    headers = {"X-Internal-Token": get_internal_service_token()}
+    base_url = settings.service_urls["infrastructure"]
+    try:
+        resp = await http_client.request(
+            "GET", base_url, "/api/v1/airports", headers=headers, allow_404=True
+        )
+    except (CircuitBreakerOpenError, Exception) as exc:
+        if settings.strict_cross_service_validation:
+            logger.error(
+                "Blad komunikacji z infrastructure-service przy walidacji lotniska",
+                extra={"extra_data": {"error": str(exc), "id_lotniska": airport_id}},
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=f"Usluga infrastructure-service niedostepna: {exc}",
+            ) from exc
+        logger.warning(
+            "Pominieto walidacje id_lotniska (infrastructure-service niedostepna)",
+            extra={"extra_data": {"error": str(exc), "id_lotniska": airport_id}},
+        )
+        return
+
+    if resp.status_code == 404:
+        raise HTTPException(status_code=404, detail=f"Lotnisko ID={airport_id} nie istnieje.")
+    if resp.status_code >= 500:
+        if settings.strict_cross_service_validation:
+            raise HTTPException(
+                status_code=503,
+                detail="Usluga infrastructure-service zwrocila blad serwera.",
+            )
+        logger.warning(
+            "Pominieto walidacje id_lotniska (blad 5xx z infrastructure-service)",
+            extra={"extra_data": {"status_code": resp.status_code, "id_lotniska": airport_id}},
+        )
+        return
+
+    resp.raise_for_status()
+    airports = resp.json()
+    if not any(a.get("id_lotniska") == airport_id for a in airports):
+        raise HTTPException(status_code=404, detail=f"Lotnisko ID={airport_id} nie istnieje.")
 
 
 @asynccontextmanager
@@ -73,6 +120,8 @@ async def lifespan(_app: FastAPI):
         seed_identity(db)
     logger.info("Usluga identity-service uruchomiona")
     yield
+    if hasattr(http_client, "aclose"):
+        await http_client.aclose()
 
 
 app = FastAPI(
@@ -125,7 +174,7 @@ async def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenRe
             detail="Konto uzytkownika zostalo dezaktywowane.",
         )
 
-    role_name = user.rola.nazwa
+    role_name = user.rola.nazwa_roli
     token = create_access_token(
         subject=str(user.id_uzytkownika),
         email=user.email,
@@ -187,8 +236,8 @@ async def update_my_account(
         user.imie = payload.imie.strip()
     if payload.nazwisko is not None:
         user.nazwisko = payload.nazwisko.strip()
-    if payload.telefon is not None:
-        user.telefon = payload.telefon.strip()
+    if payload.stanowisko is not None:
+        user.stanowisko = payload.stanowisko.strip()
     if payload.nowe_haslo:
         if not payload.obecne_haslo or not verify_password(payload.obecne_haslo, user.haslo_hash):
             raise HTTPException(status_code=400, detail="Nieprawidlowe obecne haslo.")
@@ -224,7 +273,7 @@ def list_users(
     require_roles(actor, {"ADMIN", "MANAGER", "PLANNER", "OPERATOR"})
     query = db.query(Uzytkownik).join(Role)
     if role:
-        query = query.filter(Role.nazwa == role.upper())
+        query = query.filter(Role.nazwa_roli == role.upper())
     if active_only:
         query = query.filter(Uzytkownik.aktywny.is_(True))
     if search:
@@ -269,6 +318,7 @@ async def create_user(
     role = db.query(Role).filter(Role.id_roli == payload.id_roli).first()
     if not role:
         raise HTTPException(status_code=404, detail="Wskazana rola nie istnieje.")
+    await _validate_airport_exists(payload.id_lotniska)
     user = Uzytkownik(
         email=email_norm,
         haslo_hash=hash_password(payload.password),
@@ -276,8 +326,7 @@ async def create_user(
         nazwisko=payload.nazwisko.strip(),
         id_roli=role.id_roli,
         id_lotniska=payload.id_lotniska,
-        stanowisko=payload.stanowisko,
-        telefon=payload.telefon,
+        stanowisko=payload.stanowisko.strip() if payload.stanowisko is not None else None,
         aktywny=payload.aktywny,
     )
     db.add(user)
@@ -288,8 +337,8 @@ async def create_user(
         entity_type="Uzytkownik",
         entity_id=user.id_uzytkownika,
         actor=actor,
-        summary=f"Utworzono konto {user.imie} {user.nazwisko} z rola {role.nazwa}",
-        details={"id_roli": role.id_roli, "rola": role.nazwa},
+        summary=f"Utworzono konto {user.imie} {user.nazwisko} z rola {role.nazwa_roli}",
+        details={"id_roli": role.id_roli, "rola": role.nazwa_roli},
     )
     return _to_user_out(user)
 
@@ -310,7 +359,9 @@ async def update_user(
         if not role:
             raise HTTPException(status_code=404, detail="Wskazana rola nie istnieje.")
         user.id_roli = role.id_roli
-    for field_name in ("imie", "nazwisko", "id_lotniska", "stanowisko", "telefon", "aktywny"):
+    if payload.id_lotniska is not None:
+        await _validate_airport_exists(payload.id_lotniska)
+    for field_name in ("imie", "nazwisko", "id_lotniska", "stanowisko", "aktywny"):
         val = getattr(payload, field_name)
         if val is not None:
             setattr(user, field_name, val.strip() if isinstance(val, str) else val)
